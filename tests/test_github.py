@@ -76,14 +76,15 @@ class CommitStorageTests(TempHomeTestCase):
 class CommitGroupTests(TempHomeTestCase):
     def test_groups_by_repo_with_latest_date_and_ordered_subjects(self) -> None:
         groups = commit_groups([
-            _commit('b', 'OregonSDC/lib', 'Second', _epoch(2026, 12, 3)),
-            _commit('a', 'OregonSDC/lib', 'First', _epoch(2026, 12, 1)),
-            _commit('c', 'OregonSDC/tools', 'Other', _epoch(2026, 12, 2)),
+            _commit('b222222ff', 'OregonSDC/lib', 'Second', _epoch(2026, 12, 3)),
+            _commit('a111111ff', 'OregonSDC/lib', 'First', _epoch(2026, 12, 1)),
+            _commit('c333333ff', 'OregonSDC/tools', 'Other', _epoch(2026, 12, 2)),
         ])
         by_title = {g.task: g for g in groups}
-        self.assertEqual({'lib', 'tools'}, set(by_title))
-        self.assertEqual('First\nSecond', by_title['lib'].description)
-        self.assertEqual('2026-12-03', by_title['lib'].display_date)
+        lib = by_title['https://github.com/OregonSDC/lib']
+        self.assertIn('https://github.com/OregonSDC/tools', by_title)
+        self.assertEqual('(a111111) First\n(b222222) Second', lib.description)
+        self.assertEqual('2026-12-03', lib.display_date)
 
     def test_report_entries_interleave_tasks_and_groups_by_date(self) -> None:
         task = db.Task(id=1, task='Manual', description='d',
@@ -93,7 +94,10 @@ class CommitGroupTests(TempHomeTestCase):
             [_commit('a', 'OregonSDC/lib', 'x', _epoch(2026, 12, 3)),
              _commit('b', 'OregonSDC/old', 'y', _epoch(2026, 12, 1))],
         )
-        self.assertEqual(['old', 'Manual', 'lib'], [e.task for e in entries])
+        self.assertEqual(
+            ['https://github.com/OregonSDC/old', 'Manual', 'https://github.com/OregonSDC/lib'],
+            [e.task for e in entries],
+        )
 
 
 class ImportCommitsTests(TempHomeTestCase):
@@ -167,8 +171,8 @@ class SendWithCommitsTests(TempHomeTestCase):
             count = send_pending_report(make_settings('none'))
         self.assertEqual(1, count)
         html = smtp.send_message.call_args.args[0].get_body(('html',)).get_content()
-        self.assertIn('Fix thing', html)
-        self.assertIn('lib', html)
+        self.assertIn('(a1) Fix thing', html)
+        self.assertIn('https://github.com/OregonSDC/lib', html)
         self.assertEqual([], db.unsent_commits())
 
     def test_cli_send_reports_gh_failure_on_stderr_and_still_sends(self) -> None:

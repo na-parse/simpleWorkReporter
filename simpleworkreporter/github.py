@@ -34,18 +34,18 @@ class CommitGroup:
     '''
 
     repo: str
-    subjects: tuple[str, ...]
+    lines: tuple[str, ...]
     timestamp: int
 
     @property
     def task(self) -> str:
-        '''Return the repo name without its owner.'''
-        return self.repo.rsplit('/', 1)[-1]
+        '''Return the repo's GitHub URL.'''
+        return f'https://github.com/{self.repo}'
 
     @property
     def description(self) -> str:
-        '''Return commit subjects, one per line.'''
-        return '\n'.join(self.subjects)
+        '''Return one "(short_sha) subject" line per commit.'''
+        return '\n'.join(self.lines)
 
     @property
     def display_date(self) -> str:
@@ -54,14 +54,14 @@ class CommitGroup:
 
 
 def commit_groups(commits: list[db.Commit]) -> list[CommitGroup]:
-    '''Group commits by repo; subjects oldest first, dated by newest commit.'''
+    '''Group commits by repo; lines oldest first, dated by newest commit.'''
     by_repo: dict[str, list[db.Commit]] = {}
     for commit in sorted(commits, key=lambda c: (c.timestamp, c.sha)):
         by_repo.setdefault(commit.repo, []).append(commit)
     return [
         CommitGroup(
             repo=repo,
-            subjects=tuple(c.subject for c in items),
+            lines=tuple(f'({c.sha[:7]}) {c.subject}' for c in items),
             timestamp=items[-1].timestamp,
         )
         for repo, items in by_repo.items()
