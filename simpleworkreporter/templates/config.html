@@ -170,16 +170,16 @@
       <legend>GitHub</legend>
       <label>
         <span>Commit import owners</span>
-        <input
+        <textarea
           name="github_owners"
           class="{{ invalid_class('github_owners') }}"
-          value="{{ form_value('github_owners', settings.github_owners|join(', ')) }}"
+          rows="3"
           autocomplete="off"
-        >
+        >{{ form_value('github_owners', settings.github_owners|join('\n')) }}</textarea>
         {{ field_error('github_owners') }}
         <small class="form-note">
           GitHub organizations or users whose repos are searched for your
-          commits, separated by commas. Requires the <code>gh</code> CLI.
+          commits, one per line. Requires the <code>gh</code> CLI.
           Leave blank to turn commit import off.
         </small>
       </label>

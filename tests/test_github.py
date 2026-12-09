@@ -245,11 +245,11 @@ class WebCommitTests(WebTestCase):
             'smtp_port': '587',
             'smtp_username': 'worker',
             'smtp_password': '',
-            'github_owners': 'na-parse',
+            'github_owners': 'na-parse\nOregonSDC',
         })
         self.assertEqual(302, rv.status_code)
-        self.assertEqual(['na-parse'], self.settings.github_owners)
-        self.assertIn(b'value="na-parse"', self.client.get('/config').data)
+        self.assertEqual(['na-parse', 'OregonSDC'], self.settings.github_owners)
+        self.assertIn(b'>na-parse\nOregonSDC</textarea>', self.client.get('/config').data)
     def setUp(self) -> None:
         super().setUp()
         self.authenticate()
