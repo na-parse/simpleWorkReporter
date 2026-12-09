@@ -6,8 +6,10 @@ import logging
 import os
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from simpleworkreporter import db
+from simpleworkreporter import db, paths
 from simpleworkreporter.settings import WorkerSettings
 
 # Tests exercise paths that log liberally at INFO. Globally disable INFO and
@@ -21,17 +23,21 @@ logging.disable(logging.INFO)
 # =============================================================================
 
 class TempHomeTestCase(unittest.TestCase):
-    '''Point SWR_HOME at a per-test tempdir and initialize a fresh DB.
+    '''Isolate SWR_HOME and the credparser seed per test; initialize a fresh DB.
 
-    Keeps the developer's real ~/.simpleWorkReporter untouched and gives
-    each test method its own clean tasks.db (and worker.conf, when the
-    test writes one).
+    Keeps the developer's real ~/.simpleWorkReporter and
+    ~/.credparser/swr.master.seed untouched and gives each test method its
+    own clean tasks.db (and worker.conf, when the test writes one).
     '''
 
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self._prior_home = os.environ.get('SWR_HOME')
         os.environ['SWR_HOME'] = self._tmpdir.name
+        seed = Path(self._tmpdir.name) / 'credparser' / 'master.seed'
+        seed_patch = mock.patch.object(paths, 'seed_path', return_value=seed)
+        seed_patch.start()
+        self.addCleanup(seed_patch.stop)
         db.initialize_database()
 
     def tearDown(self) -> None:

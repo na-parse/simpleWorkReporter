@@ -25,6 +25,8 @@ CONFIG_FILENAME = 'worker.conf'
 DATABASE_FILENAME = 'tasks.db'
 SSL_CERT_FILENAME = 'cert.pem'
 SSL_KEY_FILENAME = 'key.pem'
+SEED_DIR_NAME = '.credparser'
+SEED_FILENAME = 'swr.master.seed'
 
 DEMO_FIXTURE_PATH = (
     Path(__file__).resolve().parents[1] / 'fixtures' / 'demo_tasks.json'

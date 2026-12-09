@@ -34,3 +34,8 @@ def cert_path() -> Path:
 def key_path() -> Path:
     '''Return the default SSL key path.'''
     return data_dir() / defs.SSL_KEY_FILENAME
+
+
+def seed_path() -> Path:
+    '''Return the credparser master seed path used for SMTP credentials.'''
+    return Path.home() / defs.SEED_DIR_NAME / defs.SEED_FILENAME

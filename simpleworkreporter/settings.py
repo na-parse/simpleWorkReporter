@@ -17,8 +17,13 @@ from enum import StrEnum
 from pathlib import Path
 
 from . import paths
-from .credparser import CredParser
-from .credparser.errors import DecodeFailure, EncodeFailure, UsageError
+from .credparser import (
+    CredParser,
+    DecodeFailure,
+    EncodeFailure,
+    InitFailure,
+    UsageError,
+)
 from .defs import (
     DEFAULT_SERVICE_PORT,
     EMAIL_SUBJECT_DEFAULT,
@@ -370,21 +375,24 @@ class WorkerSettings:
 def build_credentials(username: str, password: str) -> CredParser:
     '''Construct a CredParser, raising ValueError on encode failure.'''
     try:
-        return CredParser(username=username, password=password)
-    except (EncodeFailure, UsageError) as exc:
+        return CredParser(
+            username=username, password=password, seed_path=paths.seed_path()
+        )
+    except (EncodeFailure, InitFailure, UsageError) as exc:
         raise ValueError(f'Failed to encode SMTP credentials: {exc}') from exc
 
 
 def _load_credentials(stored: str) -> CredParser | None:
     '''Build a CredParser from a stored string; returns None on bad input.
 
-    Decode failures are logged so a corrupt config does not crash startup.
+    Decode failures (including a missing seed) are logged so a corrupt
+    config does not crash startup.
     '''
     if not stored:
         return None
     try:
-        return CredParser(credentials=stored)
-    except (DecodeFailure, UsageError) as exc:
+        return CredParser(credentials=stored, seed_path=paths.seed_path())
+    except (DecodeFailure, InitFailure, UsageError) as exc:
         logger.warning('failed to decode SMTP credentials: %s', exc)
         return None
 
