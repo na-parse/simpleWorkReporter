@@ -10,6 +10,7 @@ Verbs:
     db               Database maintenance (init, demo, convert-swr1-db)
     cert             Self-signed HTTPS certificate maintenance
     send             Send the pending report (cron-friendly)
+    dev              Build a throwaway development instance
 
 Each verb forwards the remaining arguments to its underlying tool. Run
 `./swr <verb> -h` for verb-specific help.
@@ -54,6 +55,11 @@ def _run_send(argv: list[str]) -> int:
     return main(argv)
 
 
+def _run_dev(argv: list[str]) -> int:
+    from simpleworkreporter.cli.dev import main
+    return main(argv)
+
+
 VERBS = {
     'start': _run_start,
     'setup': _run_setup,
@@ -61,6 +67,7 @@ VERBS = {
     'db': _run_db,
     'cert': _run_cert,
     'send': _run_send,
+    'dev': _run_dev,
 }
 
 
@@ -77,6 +84,7 @@ Verbs:
   db               Database maintenance (init, demo, convert-swr1-db)
   cert             Self-signed HTTPS certificate maintenance
   send             Send the pending report (cron-friendly)
+  dev              Build a throwaway development instance
 
 Run `./swr <verb> -h` for verb-specific help.
 '''

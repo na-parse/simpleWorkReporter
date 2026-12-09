@@ -32,6 +32,11 @@ DEMO_FIXTURE_PATH = (
     Path(__file__).resolve().parents[1] / 'fixtures' / 'demo_tasks.json'
 )
 
+# Throwaway instance built by `./swr dev init`; gitignored.
+DEV_HOME_PATH = Path(__file__).resolve().parents[1] / '.swr-dev'
+DEV_SERVICE_PORT = 5050
+DEV_SUBJECT_PREFIX = '[DEV] '
+
 
 # =============================================================================
 # Web Service Defaults

@@ -24,6 +24,9 @@ build/
 # Claude project memory
 .claude/
 
+# Local dev instance (./swr dev init)
+.swr-dev/
+
 # Editor/IDE
 .idea/
 .vscode/

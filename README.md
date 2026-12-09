@@ -40,6 +40,7 @@ All functionality is exposed through a single dispatcher script, `./swr`:
   db               Database maintenance (init, demo, convert-swr1-db)
   cert             Self-signed HTTPS certificate maintenance
   send             Send the pending report (cron-friendly)
+  dev              Build a throwaway development instance
 ```
 
 Run `./swr <verb> -h` for verb-specific help.
@@ -122,7 +123,27 @@ All of the maintenance verbs live behind `./swr`.  These are for developers, ope
 | `./swr send` | Send the pending report headlessly (for cron). |
 | `./swr cert` | Manage the self-signed HTTPS certificate. |
 | `./swr db` | Initialize, seed, or migrate the SQLite database. |
+| `./swr dev` | Build a throwaway development instance. |
 
 `./swr db demo` will load varied fixture entries for visual testing.  Add `--clear` to wipe existing tasks first, and `-y` for non-interactive use.  Don't point it at a real working database.
 
 `./swr db convert-swr1-db <path>` imports a legacy simpleWorkReporter v1 `tasks.db` into the v2 database layout.  This is a one-shot migration utility; it refuses to write if the destination already contains tasks unless `--force` is given.
+
+### Development instance
+
+`./swr dev init` builds a separate instance in `.swr-dev/` in the checkout.  Git ignores that directory.  To start from your live settings and tasks, pass the live data directory:
+
+```bash
+./swr dev init --from ~/.simpleWorkReporter
+```
+
+The command copies `worker.conf` and `tasks.db` from that directory and never writes to it.  It then changes the dev copy as follows:
+
+- The manager email is set to the worker email, so reports go only to you.
+- The service uses HTTP on port 5050.  Use `--port` to pick another port.
+- The access passphrase is cleared.
+- The report subject starts with `[DEV]`.
+
+Without `--from`, the command creates an empty config.  Run `./swr setup` against it before you start the service.  Use `--force` to delete and rebuild an existing dev instance.
+
+The command prints the commands to use next.  Each one starts with `SWR_HOME=<checkout>/.swr-dev`.  A command without that prefix uses your live instance.  The dev instance has no passphrase, so start it with `--bind 127.0.0.1` to keep it off the network.
