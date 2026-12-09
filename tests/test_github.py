@@ -15,6 +15,7 @@ from simpleworkreporter import db, github
 from simpleworkreporter.defs import SEND_LOCK_TABLE_SQL, TASK_TABLE_SQL
 from simpleworkreporter.github import GitHubImportError, commit_groups, import_commits
 from simpleworkreporter.mail import report_entries, send_pending_report
+from simpleworkreporter.settings import WorkerSettings, parse_github_owners
 
 from tests.support import TempHomeTestCase, WebTestCase, make_settings
 
@@ -191,7 +192,64 @@ class SendWithCommitsTests(TempHomeTestCase):
         smtp.send_message.assert_called_once()
 
 
+class OwnerSettingsTests(TempHomeTestCase):
+    def test_parse_accepts_commas_and_spaces(self) -> None:
+        self.assertEqual(['OregonSDC', 'na-parse'], parse_github_owners('OregonSDC, na-parse'))
+        self.assertEqual([], parse_github_owners('  '))
+
+    def test_parse_rejects_invalid_names(self) -> None:
+        for bad in ('-lead', 'trail-', 'dou--ble', 'has/slash', 'x' * 40):
+            with self.assertRaises(ValueError, msg=bad):
+                parse_github_owners(bad)
+
+    def test_update_round_trips_owners(self) -> None:
+        settings = make_settings('none')
+        settings.update(github_owners=['OregonSDC', 'na-parse'])
+        self.assertEqual(['OregonSDC', 'na-parse'], WorkerSettings().github_owners)
+
+    def test_invalid_stored_owners_disable_import(self) -> None:
+        settings = make_settings('none')
+        text = settings.config_path.read_text().replace('owners = \n', 'owners = bad--name\n')
+        settings.config_path.write_text(text)
+        self.assertEqual([], WorkerSettings().github_owners)
+
+    def test_validate_form_omits_owners_when_field_absent(self) -> None:
+        form = {
+            'worker_name': 'W', 'worker_email': 'w@example.com',
+            'manager_name': 'M', 'manager_email': 'm@example.com',
+            'smtp_host': 'smtp.example.test', 'smtp_security': 'none', 'smtp_port': '25',
+        }
+        kwargs, _ = WorkerSettings.validate_form(form, existing_credentials=False)
+        self.assertNotIn('github_owners', kwargs)
+        kwargs, _ = WorkerSettings.validate_form(
+            {**form, 'github_owners': 'OregonSDC'}, existing_credentials=False
+        )
+        self.assertEqual(['OregonSDC'], kwargs['github_owners'])
+        kwargs, errors = WorkerSettings.validate_form(
+            {**form, 'github_owners': 'bad--name'}, existing_credentials=False
+        )
+        self.assertIsNone(kwargs)
+        self.assertIn('github_owners', errors)
+
+
 class WebCommitTests(WebTestCase):
+    def test_config_page_saves_owners(self) -> None:
+        self.authenticate()
+        rv = self.client.post('/config', data={
+            'worker_name': 'Test Worker',
+            'worker_email': 'worker@example.com',
+            'manager_name': 'Test Manager',
+            'manager_email': 'manager@example.com',
+            'smtp_host': 'smtp.example.test',
+            'smtp_security': 'starttls',
+            'smtp_port': '587',
+            'smtp_username': 'worker',
+            'smtp_password': '',
+            'github_owners': 'na-parse',
+        })
+        self.assertEqual(302, rv.status_code)
+        self.assertEqual(['na-parse'], self.settings.github_owners)
+        self.assertIn(b'value="na-parse"', self.client.get('/config').data)
     def setUp(self) -> None:
         super().setUp()
         self.authenticate()

@@ -200,11 +200,13 @@ class WorkerSettings:
             'security', 'session_secret', fallback=''
         )
         # Empty allow-list disables GitHub commit import.
-        self.github_owners = [
-            owner for owner in re.split(
-                r'[,\s]+', parser.get('github', 'owners', fallback='')
-            ) if owner
-        ]
+        try:
+            self.github_owners = parse_github_owners(
+                parser.get('github', 'owners', fallback='')
+            )
+        except ValueError as exc:
+            logger.warning('github owners ignored; import disabled: %s', exc)
+            self.github_owners = []
         smtp_port = _optional_int(parser.get('smtp', 'port', fallback=''))
         smtp_security = SmtpSecurity.parse(
             parser.get('smtp', 'security', fallback=SMTP_SECURITY_DEFAULT)
@@ -236,6 +238,7 @@ class WorkerSettings:
         _apply_service(parser, fields)
         _apply_smtp(parser, fields)
         _apply_access(parser, fields)
+        _apply_github(parser, fields)
         self._write_parser(parser, self.config_path)
         logger.info('settings updated path=%s', self.config_path)
         self._load()
@@ -330,10 +333,18 @@ class WorkerSettings:
             smtp_username = ''
             smtp_password = ''
 
+        # Absent key leaves the stored allow-list untouched.
+        github_owners = None
+        if 'github_owners' in form:
+            try:
+                github_owners = parse_github_owners(form['github_owners'])
+            except ValueError as exc:
+                errors['github_owners'] = str(exc)
+
         if errors:
             return None, errors
 
-        return {
+        result = {
             'worker_name': worker_name,
             'worker_email': worker_email,
             'manager_name': manager_name,
@@ -344,7 +355,10 @@ class WorkerSettings:
             'smtp_port': port,
             'smtp_username': smtp_username,
             'smtp_password': smtp_password,
-        }, {}
+        }
+        if github_owners is not None:
+            result['github_owners'] = github_owners
+        return result, {}
 
     # -------------------------------------------------------------------------
     # Private serialization
@@ -473,6 +487,30 @@ def _apply_access(
             str(fields['access_passphrase'])
         )
         parser['security']['session_secret'] = generate_session_secret()
+
+
+def _apply_github(
+    parser: configparser.ConfigParser, fields: Mapping[str, object]
+) -> None:
+    if 'github_owners' in fields:
+        parser['github']['owners'] = ', '.join(fields['github_owners'])  # type: ignore[arg-type]
+
+
+# =============================================================================
+# GitHub owner allow-list
+# =============================================================================
+
+# GitHub user/org names: alphanumerics and single interior hyphens, max 39.
+_GITHUB_OWNER_RE = re.compile(r'^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$')
+
+
+def parse_github_owners(raw: str) -> list[str]:
+    '''Split a comma/space separated owner list; raise ValueError on a bad name.'''
+    owners = [owner for owner in re.split(r'[,\s]+', raw) if owner]
+    bad = [owner for owner in owners if not _GITHUB_OWNER_RE.match(owner)]
+    if bad:
+        raise ValueError(f'Invalid GitHub user or organization name: {", ".join(bad)}')
+    return owners
 
 
 # =============================================================================

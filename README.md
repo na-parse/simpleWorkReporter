@@ -84,14 +84,18 @@ SMTP credentials are stored obfuscated (not encrypted) in `worker.conf`, keyed t
 
 The report can include your GitHub commits.  Each repository with unsent commits appears as one read-only report entry.  The entry title is the repository name, the date is the newest commit date, and the description lists each commit subject line.  These entries sort by date among your tasks.
 
-To turn the import on, list the allowed organizations or users in `worker.conf`.  Separate names with commas or spaces:
+To turn the import on, list the allowed GitHub organizations or users.  Set the list in one of these places:
+
+- The **GitHub** section of the web **Config** page.
+- **GitHub commit import** in the `./swr setup` edit menu.  Enter `-` to clear the list.
+- The `[github]` section of `worker.conf`.  Separate names with commas or spaces.
 
 ```ini
 [github]
 owners = OregonSDC
 ```
 
-An empty `owners` value turns the import off.  The web service reads `worker.conf` at startup, so restart it after you edit this setting.
+An empty list turns the import off.  The web service reads `worker.conf` only at startup, so restart it after you edit the file directly.
 
 The import runs `gh search commits --author=@me --merge=false` for the listed owners.  The `gh` CLI must be installed and logged in for the user that runs the web service and `./swr send`.  Cron jobs often use a short `PATH`.  Make sure that `PATH` includes `gh`.
 
