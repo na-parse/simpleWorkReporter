@@ -839,6 +839,7 @@ button:hover,
 }
 
 fieldset {
+  align-content: start;
   border: 1px solid var(--border);
   border-radius: 8px;
   display: grid;
