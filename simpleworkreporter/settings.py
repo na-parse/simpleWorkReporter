@@ -17,8 +17,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from . import paths
-from .credparser import CredParser
-from .credparser.errors import DecodeFailure, EncodeFailure, UsageError
+from .credparser import CredParser, DecodeFailure, EncodeFailure, UsageError
 from .defs import (
     DEFAULT_SERVICE_PORT,
     EMAIL_SUBJECT_DEFAULT,
