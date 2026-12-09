@@ -4,8 +4,10 @@ from unittest.mock import patch
 
 from simpleworkreporter.cli import db_tool
 
+from tests.support import TempHomeTestCase
 
-class DbtoolDemoConfirmTests(unittest.TestCase):
+
+class DbtoolDemoConfirmTests(TempHomeTestCase):
     def test_demo_clear_cancel_does_not_seed(self) -> None:
         with (
             patch('builtins.input', return_value='no'),

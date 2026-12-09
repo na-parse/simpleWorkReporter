@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 
+from .. import db
 from ..github import GitHubImportError, import_commits
 from ..logging_config import configure_logging
 from ..mail import MailSendError, ReportFlagError, send_pending_report
@@ -38,6 +39,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.force:
         logger.warning('swr send --force: bypassing send_lock freshness check')
     settings = WorkerSettings()
+    try:
+        # Applies schema additions (e.g. commits table) when cron runs
+        # before the web service has been restarted on new code.
+        db.initialize_database()
+    except db.DatabaseError as exc:
+        logger.error('database validation failed error=%s', exc)
+        print(f'Database error: {exc}', file=sys.stderr)
+        return 1
     try:
         import_commits(settings)
     except GitHubImportError as exc:

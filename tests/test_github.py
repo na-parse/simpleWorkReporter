@@ -175,6 +175,23 @@ class SendWithCommitsTests(TempHomeTestCase):
         self.assertIn('https://github.com/OregonSDC/lib', html)
         self.assertEqual([], db.unsent_commits())
 
+    def test_cli_send_migrates_database_without_commits_table(self) -> None:
+        from simpleworkreporter.cli.send import main as send_main
+
+        make_settings('none')
+        db.add_task('Manual', 'body')
+        conn = sqlite3.connect(Path(self.home_dir) / 'tasks.db')
+        conn.execute('DROP TABLE commits')
+        conn.commit()
+        conn.close()
+        with (
+            patch('simpleworkreporter.mail.smtplib.SMTP'),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = send_main([])
+        self.assertEqual(0, rc)
+        self.assertEqual(0, db.count_unsent())
+
     def test_cli_send_reports_gh_failure_on_stderr_and_still_sends(self) -> None:
         from simpleworkreporter.cli.send import main as send_main
 
