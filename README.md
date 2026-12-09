@@ -78,6 +78,8 @@ Reports are sent from the worker address to the manager address (worker is copie
 
 Authenticated plain SMTP and unauthenticated TLS SMTP are intentionally not supported.  The stored SMTP password is never shown in the UI; leave the replacement field blank on the config page to keep the existing value.
 
+SMTP credentials are stored obfuscated (not encrypted) in `worker.conf`, keyed to the OS user and the master seed at `~/.credparser/swr.master.seed`, which is created on first save.  If the seed is lost or replaced, the stored credentials cannot be decoded and the SMTP password must be re-entered.  Installs that saved credentials before the seed moved from `~/.credparser/master.seed` must re-enter the SMTP password once.
+
 ## Tools
 
 All of the maintenance verbs live behind `./swr`.  These are for developers, operators, and one-off maintenance -- they aren't part of normal day-to-day use.
