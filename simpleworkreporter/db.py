@@ -12,6 +12,7 @@ from typing import Iterable
 
 from . import paths
 from .defs import (
+    COMMIT_TABLE_SQL,
     DEFAULT_BACKDATED_TIME,
     SEND_LOCK_SEED_SQL,
     SEND_LOCK_STALE_SECONDS,
@@ -65,6 +66,15 @@ class Task:
         return self.sent is not None
 
 
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    repo: str
+    subject: str
+    timestamp: int
+    sent: int | None = None
+
+
 class _Connection:
     '''Short-lived sqlite3 connection with deterministic close.
 
@@ -108,6 +118,7 @@ def initialize_database(path: Path | None = None) -> Path:
             conn.execute(TASK_TABLE_SQL)
             conn.execute(SEND_LOCK_TABLE_SQL)
             conn.execute(SEND_LOCK_SEED_SQL)
+            conn.execute(COMMIT_TABLE_SQL)
             conn.commit()
         finally:
             conn.close()
@@ -133,6 +144,10 @@ def initialize_database(path: Path | None = None) -> Path:
             f'sqlite file at {database} is missing expected table(s) '
             f'{sorted(missing)}. Delete the file to re-initialize.'
         )
+    if 'commits' not in tables:
+        with _Connection(database) as conn:
+            conn.execute(COMMIT_TABLE_SQL)
+        logger.info('commits table added to existing database path=%s', database)
     logger.debug('task database validated path=%s', database)
     return database
 
@@ -265,29 +280,109 @@ def count_unsent() -> int:
     return count
 
 
-def mark_sent(task_ids: Iterable[int], sent_timestamp: int | None = None) -> None:
-    '''Mark a provided set of task IDs as sent in one transaction.'''
+def mark_sent(
+    task_ids: Iterable[int],
+    sent_timestamp: int | None = None,
+    *,
+    commit_shas: Iterable[str] = (),
+) -> None:
+    '''Mark the provided task IDs and commit SHAs as sent in one transaction.'''
     ids = list(task_ids)
-    if not ids:
+    shas = list(commit_shas)
+    if not ids and not shas:
         return
     stamp = sent_timestamp if sent_timestamp is not None else now_stamp()
-    placeholders = ','.join('?' for _ in ids)
+    task_rows = commit_rows = 0
     with _Connection() as conn:
-        cursor = conn.execute(
-            f'''
-            UPDATE tasks
-               SET sent = ?
-             WHERE sent IS NULL
-               AND id IN ({placeholders})
-            ''',
-            [stamp, *ids],
-        )
+        if ids:
+            placeholders = ','.join('?' for _ in ids)
+            task_rows = conn.execute(
+                f'''
+                UPDATE tasks
+                   SET sent = ?
+                 WHERE sent IS NULL
+                   AND id IN ({placeholders})
+                ''',
+                [stamp, *ids],
+            ).rowcount
+        if shas:
+            placeholders = ','.join('?' for _ in shas)
+            commit_rows = conn.execute(
+                f'''
+                UPDATE commits
+                   SET sent = ?
+                 WHERE sent IS NULL
+                   AND sha IN ({placeholders})
+                ''',
+                [stamp, *shas],
+            ).rowcount
     logger.info(
-        'tasks marked sent requested_count=%s updated_count=%s sent_timestamp=%s',
+        'report items marked sent task_count=%s task_updated=%s '
+        'commit_count=%s commit_updated=%s sent_timestamp=%s',
         len(ids),
-        cursor.rowcount,
+        task_rows,
+        len(shas),
+        commit_rows,
         stamp,
     )
+
+
+def add_commits(commits: Iterable[Commit]) -> int:
+    '''Insert commits not already stored; return the number inserted.'''
+    rows = [(c.sha, c.repo, c.subject, c.timestamp) for c in commits]
+    if not rows:
+        return 0
+    with _Connection() as conn:
+        before = conn.total_changes
+        conn.executemany(
+            '''
+            INSERT OR IGNORE INTO commits (sha, repo, subject, timestamp)
+            VALUES (?, ?, ?, ?)
+            ''',
+            rows,
+        )
+        inserted = conn.total_changes - before
+    logger.info('commits stored offered=%s inserted=%s', len(rows), inserted)
+    return inserted
+
+
+def latest_commit_timestamp() -> int | None:
+    '''Return the newest stored commit timestamp, sent or not.'''
+    with _Connection() as conn:
+        row = conn.execute('SELECT MAX(timestamp) AS ts FROM commits').fetchone()
+    return row['ts']
+
+
+def unsent_commits() -> list[Commit]:
+    '''Return unsent commits, oldest first.'''
+    with _Connection() as conn:
+        rows = conn.execute(
+            '''
+            SELECT * FROM commits
+             WHERE sent IS NULL
+             ORDER BY timestamp ASC, sha ASC
+            '''
+        ).fetchall()
+    logger.debug('unsent commits loaded count=%s', len(rows))
+    return [
+        Commit(
+            sha=row['sha'],
+            repo=row['repo'],
+            subject=row['subject'],
+            timestamp=row['timestamp'],
+            sent=row['sent'],
+        )
+        for row in rows
+    ]
+
+
+def count_unsent_commit_repos() -> int:
+    '''Return the number of repos with unsent commits (one report entry each).'''
+    with _Connection() as conn:
+        row = conn.execute(
+            'SELECT COUNT(DISTINCT repo) AS n FROM commits WHERE sent IS NULL'
+        ).fetchone()
+    return int(row['n'])
 
 
 class send_lock:

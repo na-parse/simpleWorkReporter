@@ -170,6 +170,7 @@ class WorkerSettings:
     use_https: bool
     access_hash: str
     session_secret: str
+    github_owners: list[str]
     smtp: SMTPConfig
 
     def __init__(self, config_path: Path | None = None):
@@ -198,6 +199,12 @@ class WorkerSettings:
         self.session_secret = parser.get(
             'security', 'session_secret', fallback=''
         )
+        # Empty allow-list disables GitHub commit import.
+        self.github_owners = [
+            owner for owner in re.split(
+                r'[,\s]+', parser.get('github', 'owners', fallback='')
+            ) if owner
+        ]
         smtp_port = _optional_int(parser.get('smtp', 'port', fallback=''))
         smtp_security = SmtpSecurity.parse(
             parser.get('smtp', 'security', fallback=SMTP_SECURITY_DEFAULT)
@@ -499,6 +506,9 @@ def _default_parser() -> configparser.ConfigParser:
     parser['security'] = {
         'access_hash': hash_passphrase(''),
         'session_secret': generate_session_secret(),
+    }
+    parser['github'] = {
+        'owners': '',
     }
     return parser
 

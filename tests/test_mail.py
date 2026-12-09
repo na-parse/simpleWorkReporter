@@ -137,7 +137,7 @@ class SendPendingReportTransportTests(TempHomeTestCase):
         smtp_ssl_class.assert_not_called()
         smtp.starttls.assert_called_once_with()
         smtp.login.assert_called_once_with('worker', 'secret')
-        mark_sent.assert_called_once_with([1])
+        mark_sent.assert_called_once_with([1], commit_shas=[])
 
     def test_smtps_uses_implicit_tls_connection(self) -> None:
         smtp = MagicMock()
@@ -156,7 +156,7 @@ class SendPendingReportTransportTests(TempHomeTestCase):
         smtp_class.assert_not_called()
         smtp.starttls.assert_not_called()
         smtp.login.assert_called_once_with('worker', 'secret')
-        mark_sent.assert_called_once_with([1])
+        mark_sent.assert_called_once_with([1], commit_shas=[])
 
     def test_plain_smtp_does_not_start_tls_or_authenticate(self) -> None:
         smtp = MagicMock()
@@ -175,7 +175,7 @@ class SendPendingReportTransportTests(TempHomeTestCase):
         smtp_ssl_class.assert_not_called()
         smtp.starttls.assert_not_called()
         smtp.login.assert_not_called()
-        mark_sent.assert_called_once_with([1])
+        mark_sent.assert_called_once_with([1], commit_shas=[])
 
 
 def _task() -> Task:

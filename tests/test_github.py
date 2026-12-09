@@ -1,0 +1,216 @@
+'''Coverage for GitHub commit import, storage, and report integration.'''
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import subprocess
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from simpleworkreporter import db, github
+from simpleworkreporter.defs import SEND_LOCK_TABLE_SQL, TASK_TABLE_SQL
+from simpleworkreporter.github import GitHubImportError, commit_groups, import_commits
+from simpleworkreporter.mail import report_entries, send_pending_report
+
+from tests.support import TempHomeTestCase, WebTestCase, make_settings
+
+
+def _epoch(year: int, month: int, day: int, hour: int = 12) -> int:
+    return int(datetime(year, month, day, hour).timestamp())
+
+
+def _commit(sha: str, repo: str, subject: str, stamp: int) -> db.Commit:
+    return db.Commit(sha=sha, repo=repo, subject=subject, timestamp=stamp)
+
+
+def _gh_row(sha: str, repo: str, message: str, committed: str) -> dict:
+    return {
+        'sha': sha,
+        'repository': {'fullName': repo},
+        'commit': {'message': message, 'committer': {'date': committed}},
+    }
+
+
+def _gh_result(rows: list[dict], returncode: int = 0, stderr: str = '') -> MagicMock:
+    return MagicMock(returncode=returncode, stdout=json.dumps(rows), stderr=stderr)
+
+
+class CommitStorageTests(TempHomeTestCase):
+    def test_add_commits_ignores_duplicate_shas(self) -> None:
+        c = _commit('a1', 'OregonSDC/lib', 'First', _epoch(2026, 12, 1))
+        self.assertEqual(1, db.add_commits([c]))
+        self.assertEqual(0, db.add_commits([c]))
+        self.assertEqual(1, len(db.unsent_commits()))
+
+    def test_mark_sent_flags_commits_without_tasks(self) -> None:
+        db.add_commits([_commit('a1', 'OregonSDC/lib', 'First', _epoch(2026, 12, 1))])
+        db.mark_sent([], commit_shas=['a1'])
+        self.assertEqual([], db.unsent_commits())
+
+    def test_resent_import_does_not_unflag_sent_commit(self) -> None:
+        c = _commit('a1', 'OregonSDC/lib', 'First', _epoch(2026, 12, 1))
+        db.add_commits([c])
+        db.mark_sent([], commit_shas=['a1'])
+        db.add_commits([c])
+        self.assertEqual([], db.unsent_commits())
+
+    def test_existing_database_gains_commits_table(self) -> None:
+        legacy = Path(self.home_dir) / 'legacy.db'
+        conn = sqlite3.connect(legacy)
+        conn.execute(TASK_TABLE_SQL)
+        conn.execute(SEND_LOCK_TABLE_SQL)
+        conn.commit()
+        conn.close()
+        db.initialize_database(legacy)
+        conn = sqlite3.connect(legacy)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        conn.close()
+        self.assertIn('commits', tables)
+
+
+class CommitGroupTests(TempHomeTestCase):
+    def test_groups_by_repo_with_latest_date_and_ordered_subjects(self) -> None:
+        groups = commit_groups([
+            _commit('b', 'OregonSDC/lib', 'Second', _epoch(2026, 12, 3)),
+            _commit('a', 'OregonSDC/lib', 'First', _epoch(2026, 12, 1)),
+            _commit('c', 'OregonSDC/tools', 'Other', _epoch(2026, 12, 2)),
+        ])
+        by_title = {g.task: g for g in groups}
+        self.assertEqual({'lib', 'tools'}, set(by_title))
+        self.assertEqual('First\nSecond', by_title['lib'].description)
+        self.assertEqual('2026-12-03', by_title['lib'].display_date)
+
+    def test_report_entries_interleave_tasks_and_groups_by_date(self) -> None:
+        task = db.Task(id=1, task='Manual', description='d',
+                       timestamp=_epoch(2026, 12, 2), sent=None)
+        entries = report_entries(
+            [task],
+            [_commit('a', 'OregonSDC/lib', 'x', _epoch(2026, 12, 3)),
+             _commit('b', 'OregonSDC/old', 'y', _epoch(2026, 12, 1))],
+        )
+        self.assertEqual(['old', 'Manual', 'lib'], [e.task for e in entries])
+
+
+class ImportCommitsTests(TempHomeTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings = make_settings('none')
+        self.settings.github_owners = ['OregonSDC']
+
+    def test_empty_owner_list_skips_gh(self) -> None:
+        self.settings.github_owners = []
+        with patch('simpleworkreporter.github.subprocess.run') as run:
+            self.assertEqual(0, import_commits(self.settings))
+        run.assert_not_called()
+
+    def test_success_stores_commits_with_subject_line_only(self) -> None:
+        rows = [_gh_row('a1', 'OregonSDC/lib', 'Fix thing\n\nLong body', '2026-12-01T14:52:12-08:00')]
+        with patch('simpleworkreporter.github.subprocess.run', return_value=_gh_result(rows)) as run:
+            self.assertEqual(1, import_commits(self.settings))
+        cmd = run.call_args.args[0]
+        self.assertIn('--author=@me', cmd)
+        self.assertIn('--merge=false', cmd)
+        self.assertEqual('OregonSDC', cmd[cmd.index('--owner') + 1])
+        [stored] = db.unsent_commits()
+        self.assertEqual('Fix thing', stored.subject)
+        self.assertEqual('OregonSDC/lib', stored.repo)
+
+    def test_first_import_uses_initial_lookback(self) -> None:
+        with patch('simpleworkreporter.github.subprocess.run', return_value=_gh_result([])) as run:
+            import_commits(self.settings)
+        cmd = run.call_args.args[0]
+        since = (date.today() - timedelta(days=7)).isoformat()
+        self.assertEqual(f'>={since}', cmd[cmd.index('--committer-date') + 1])
+
+    def test_later_import_starts_from_latest_stored_minus_overlap(self) -> None:
+        db.add_commits([_commit('a', 'OregonSDC/lib', 'x', _epoch(2026, 12, 5))])
+        with patch('simpleworkreporter.github.subprocess.run', return_value=_gh_result([])) as run:
+            import_commits(self.settings)
+        cmd = run.call_args.args[0]
+        self.assertEqual('>=2026-12-04', cmd[cmd.index('--committer-date') + 1])
+
+    def test_gh_nonzero_exit_raises_with_first_stderr_line(self) -> None:
+        result = _gh_result([], returncode=4, stderr='To get started with GitHub CLI, please run: gh auth login\nmore')
+        with patch('simpleworkreporter.github.subprocess.run', return_value=result):
+            with self.assertRaisesRegex(GitHubImportError, 'gh auth login'):
+                import_commits(self.settings)
+
+    def test_missing_gh_raises(self) -> None:
+        with patch('simpleworkreporter.github.subprocess.run', side_effect=FileNotFoundError()):
+            with self.assertRaisesRegex(GitHubImportError, 'not found'):
+                import_commits(self.settings)
+
+    def test_timeout_raises(self) -> None:
+        with patch('simpleworkreporter.github.subprocess.run',
+                   side_effect=subprocess.TimeoutExpired('gh', 60)):
+            with self.assertRaisesRegex(GitHubImportError, 'timed out'):
+                import_commits(self.settings)
+
+    def test_malformed_output_raises(self) -> None:
+        bad = MagicMock(returncode=0, stdout='[{"sha": "x"}]', stderr='')
+        with patch('simpleworkreporter.github.subprocess.run', return_value=bad):
+            with self.assertRaisesRegex(GitHubImportError, 'unexpected gh output'):
+                import_commits(self.settings)
+
+
+class SendWithCommitsTests(TempHomeTestCase):
+    def test_commit_only_report_sends_and_flags_commits(self) -> None:
+        db.add_commits([_commit('a1', 'OregonSDC/lib', 'Fix thing', _epoch(2026, 12, 1))])
+        smtp = MagicMock()
+        with patch('simpleworkreporter.mail.smtplib.SMTP') as smtp_class:
+            smtp_class.return_value.__enter__.return_value = smtp
+            count = send_pending_report(make_settings('none'))
+        self.assertEqual(1, count)
+        html = smtp.send_message.call_args.args[0].get_body(('html',)).get_content()
+        self.assertIn('Fix thing', html)
+        self.assertIn('lib', html)
+        self.assertEqual([], db.unsent_commits())
+
+    def test_cli_send_reports_gh_failure_on_stderr_and_still_sends(self) -> None:
+        from simpleworkreporter.cli.send import main as send_main
+
+        make_settings('none')
+        db.add_task('Manual', 'body')
+        smtp = MagicMock()
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch('simpleworkreporter.cli.send.import_commits',
+                  side_effect=GitHubImportError('gh not found on PATH')),
+            patch('simpleworkreporter.mail.smtplib.SMTP') as smtp_class,
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            smtp_class.return_value.__enter__.return_value = smtp
+            rc = send_main([])
+        self.assertEqual(0, rc)
+        self.assertEqual('gh commit import failed: gh not found on PATH\n', err.getvalue())
+        smtp.send_message.assert_called_once()
+
+
+class WebCommitTests(WebTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.authenticate()
+        self.settings.github_owners = ['OregonSDC']
+
+    def test_dashboard_shows_commit_group_and_import_button(self) -> None:
+        db.add_commits([_commit('a1', 'OregonSDC/lib', 'Fix thing', _epoch(2026, 12, 1))])
+        rv = self.client.get('/')
+        self.assertIn(b'Fix thing', rv.data)
+        self.assertIn(b'Import commits', rv.data)
+
+    def test_import_button_failure_flashes_error(self) -> None:
+        with patch.object(github.subprocess, 'run', side_effect=FileNotFoundError()):
+            rv = self.client.post('/commits/import', follow_redirects=True)
+        self.assertIn(b'Commit import failed', rv.data)
+
+    def test_send_preview_imports_and_renders_commit_only_report(self) -> None:
+        rows = [_gh_row('a1', 'OregonSDC/lib', 'Fix thing', '2026-12-01T14:52:12-08:00')]
+        with patch.object(github.subprocess, 'run', return_value=_gh_result(rows)):
+            rv = self.client.get('/send')
+        self.assertEqual(200, rv.status_code)
+        self.assertIn(b'Fix thing', rv.data)

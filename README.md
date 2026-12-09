@@ -80,6 +80,33 @@ Authenticated plain SMTP and unauthenticated TLS SMTP are intentionally not supp
 
 SMTP credentials are stored obfuscated (not encrypted) in `worker.conf`, keyed to the OS user and the master seed at `~/.credparser/swr.master.seed`, which is created on first save.  If the seed is lost or replaced, the stored credentials cannot be decoded and the SMTP password must be re-entered.  Installs that saved credentials before the seed moved from `~/.credparser/master.seed` must re-enter the SMTP password once.
 
+## GitHub Commits
+
+The report can include your GitHub commits.  Each repository with unsent commits appears as one read-only report entry.  The entry title is the repository name, the date is the newest commit date, and the description lists each commit subject line.  These entries sort by date among your tasks.
+
+To turn the import on, list the allowed organizations or users in `worker.conf`.  Separate names with commas or spaces:
+
+```ini
+[github]
+owners = OregonSDC
+```
+
+An empty `owners` value turns the import off.  The web service reads `worker.conf` at startup, so restart it after you edit this setting.
+
+The import runs `gh search commits --author=@me --merge=false` for the listed owners.  The `gh` CLI must be installed and logged in for the user that runs the web service and `./swr send`.  Cron jobs often use a short `PATH`.  Make sure that `PATH` includes `gh`.
+
+Imports run at these times:
+
+- When you click **Import commits** on the dashboard.
+- When you open the **Send Report** preview.
+- When `./swr send` runs.
+
+The first import fetches the last 7 days.  Later imports start one day before the newest stored commit.  Commits are stored by SHA, so the app never imports the same commit twice.  When a report sends, its commits are marked sent with its tasks.
+
+Commit search covers each repository's default branch only.  Work on an unmerged branch appears after it merges.
+
+If an import fails, the report still sends without new commits.  `./swr send` writes one line to stderr, `gh commit import failed: <reason>`, and exits as normal.  The web app shows the failure as a message on the page.
+
 ## Tools
 
 All of the maintenance verbs live behind `./swr`.  These are for developers, operators, and one-off maintenance -- they aren't part of normal day-to-day use.
