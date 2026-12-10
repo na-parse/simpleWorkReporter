@@ -171,8 +171,11 @@ class SendWithCommitsTests(TempHomeTestCase):
             count = send_pending_report(make_settings('none'))
         self.assertEqual(1, count)
         html = smtp.send_message.call_args.args[0].get_body(('html',)).get_content()
-        self.assertIn('(a1) Fix thing', html)
-        self.assertIn('https://github.com/OregonSDC/lib', html)
+        self.assertIn('(<a href="https://github.com/OregonSDC/lib/commit/a1"', html)
+        self.assertIn('>a1</a>) Fix thing', html)
+        self.assertIn('https://github.com/OregonSDC/lib&nbsp;<a href="https://github.com/OregonSDC/lib"', html)
+        text = smtp.send_message.call_args.args[0].get_body(('plain',)).get_content()
+        self.assertIn('(a1) Fix thing', text)
         self.assertEqual([], db.unsent_commits())
 
     def test_cli_send_migrates_database_without_commits_table(self) -> None:

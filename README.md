@@ -83,7 +83,7 @@ SMTP credentials are stored obfuscated (not encrypted) in `worker.conf`, keyed t
 
 ## GitHub Commits
 
-The report can include your GitHub commits.  Each repository with unsent commits appears as one read-only report entry.  The entry title is the repository's GitHub URL, the date is the newest commit date, and the description lists one `(short SHA) subject` line for each commit.  These entries sort by date among your tasks.
+The report can include your GitHub commits.  Each repository with unsent commits appears as one read-only report entry.  The entry title is the repository's GitHub URL, the date is the newest commit date, and the description lists one `(short SHA) subject` line for each commit.  In the HTML email, the `↗` after the title links to the repository, and each short SHA links to its commit.  These entries sort by date among your tasks.
 
 To turn the import on, list the allowed GitHub organizations or users.  Set the list in one of these places:
 

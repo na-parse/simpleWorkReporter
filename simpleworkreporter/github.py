@@ -34,18 +34,31 @@ class CommitGroup:
     '''
 
     repo: str
-    lines: tuple[str, ...]
-    timestamp: int
+    commits: tuple[db.Commit, ...]
 
     @property
-    def task(self) -> str:
+    def timestamp(self) -> int:
+        '''Return the newest commit timestamp (commits are oldest first).'''
+        return self.commits[-1].timestamp
+
+    @property
+    def url(self) -> str:
         '''Return the repo's GitHub URL.'''
         return f'https://github.com/{self.repo}'
 
     @property
+    def task(self) -> str:
+        '''Return the repo URL as the entry title.'''
+        return self.url
+
+    @property
     def description(self) -> str:
         '''Return one "(short_sha) subject" line per commit.'''
-        return '\n'.join(self.lines)
+        return '\n'.join(f'({c.sha[:7]}) {c.subject}' for c in self.commits)
+
+    def commit_url(self, commit: db.Commit) -> str:
+        '''Return the GitHub URL for one commit in this repo.'''
+        return f'{self.url}/commit/{commit.sha}'
 
     @property
     def display_date(self) -> str:
@@ -54,16 +67,12 @@ class CommitGroup:
 
 
 def commit_groups(commits: list[db.Commit]) -> list[CommitGroup]:
-    '''Group commits by repo; lines oldest first, dated by newest commit.'''
+    '''Group commits by repo; commits oldest first, dated by newest commit.'''
     by_repo: dict[str, list[db.Commit]] = {}
     for commit in sorted(commits, key=lambda c: (c.timestamp, c.sha)):
         by_repo.setdefault(commit.repo, []).append(commit)
     return [
-        CommitGroup(
-            repo=repo,
-            lines=tuple(f'({c.sha[:7]}) {c.subject}' for c in items),
-            timestamp=items[-1].timestamp,
-        )
+        CommitGroup(repo=repo, commits=tuple(items))
         for repo, items in by_repo.items()
     ]
 
