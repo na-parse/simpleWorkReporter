@@ -34,7 +34,7 @@
       {% if settings.github_owners %}
         <form class="import-form" method="post" action="{{ url_for('import_github_commits') }}">
           <button class="button" type="submit">Import commits</button>
-          <div class="busy-bar" role="progressbar" aria-label="Retrieving commits"></div>
+          <div class="busy-spinner" aria-hidden="true"></div>
         </form>
         <script>
           (function () {

@@ -656,29 +656,20 @@ button:hover,
   position: relative;
 }
 
-.import-form .busy-bar {
-  background: color-mix(in srgb, var(--accent), transparent 75%);
-  border-radius: 2px;
+.import-form .busy-spinner {
+  animation: busy-spin 0.9s linear infinite, busy-hue 3s linear infinite;
+  border: 3px solid color-mix(in srgb, var(--accent), transparent 80%);
+  border-radius: 50%;
+  border-top-color: var(--accent);
   display: none;
-  height: 3px;
-  left: 0;
-  overflow: hidden;
+  height: 20px;
+  left: calc(50% - 10px);
   position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
+  width: 20px;
 }
 
-.import-form .busy-bar::before {
-  animation: busy-slide 1.1s ease-in-out infinite;
-  background: var(--accent);
-  content: "";
-  height: 100%;
-  left: 0;
-  position: absolute;
-  width: 40%;
-}
-
-.import-form.is-busy .busy-bar {
+.import-form.is-busy .busy-spinner {
   display: block;
 }
 
@@ -689,9 +680,12 @@ button:hover,
   cursor: progress;
 }
 
-@keyframes busy-slide {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(250%); }
+@keyframes busy-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes busy-hue {
+  to { filter: hue-rotate(360deg); }
 }
 
 .danger,
