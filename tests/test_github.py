@@ -7,7 +7,7 @@ import json
 import sqlite3
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -28,16 +28,53 @@ def _commit(sha: str, repo: str, subject: str, stamp: int) -> db.Commit:
     return db.Commit(sha=sha, repo=repo, subject=subject, timestamp=stamp)
 
 
-def _gh_row(sha: str, repo: str, message: str, committed: str) -> dict:
+def _node(sha: str, message: str, committed: str, login: str = 'me') -> dict:
+    return {'oid': sha, 'message': message, 'committedDate': committed,
+            'author': {'user': {'login': login}}}
+
+
+def _pr_data(prs: dict[str, list[dict]]) -> dict:
     return {
-        'sha': sha,
-        'repository': {'fullName': repo},
-        'commit': {'message': message, 'committer': {'date': committed}},
+        'viewer': {'id': 'U1', 'login': 'me'},
+        'search': {'nodes': [
+            {'repository': {'nameWithOwner': repo},
+             'commits': {'nodes': [{'commit': n} for n in nodes]}}
+            for repo, nodes in prs.items()
+        ]},
     }
 
 
-def _gh_result(rows: list[dict], returncode: int = 0, stderr: str = '') -> MagicMock:
-    return MagicMock(returncode=returncode, stdout=json.dumps(rows), stderr=stderr)
+def _repo(name: str, pushed: str, branches: list[list[dict]]) -> dict:
+    return {'nameWithOwner': name, 'pushedAt': pushed, 'refs': {'nodes': [
+        {'target': {'history': {'nodes': nodes}}} for nodes in branches
+    ]}}
+
+
+def _repo_page(repos: list[dict], next_cursor: str | None = None) -> dict:
+    return {'repositoryOwner': {'repositories': {
+        'pageInfo': {'hasNextPage': next_cursor is not None, 'endCursor': next_cursor},
+        'nodes': repos,
+    }}}
+
+
+def _gh_result(data: dict, returncode: int = 0, stderr: str = '') -> MagicMock:
+    return MagicMock(returncode=returncode, stdout=json.dumps({'data': data}), stderr=stderr)
+
+
+def _fake_gh(prs: dict | None = None, *pages: dict) -> MagicMock:
+    '''Return a subprocess.run mock answering the PR query, then repo pages in order.'''
+    queue = list(pages) or [_repo_page([])]
+
+    def run(cmd: list[str], **_: object) -> MagicMock:
+        if any(arg.startswith('q=') for arg in cmd):
+            return _gh_result(_pr_data(prs or {}))
+        return _gh_result(queue.pop(0))
+
+    return MagicMock(side_effect=run)
+
+
+def _arg(cmd: list[str], name: str) -> str | None:
+    return next((a.split('=', 1)[1] for a in cmd if a.startswith(f'{name}=')), None)
 
 
 class CommitStorageTests(TempHomeTestCase):
@@ -112,34 +149,61 @@ class ImportCommitsTests(TempHomeTestCase):
             self.assertEqual(0, import_commits(self.settings))
         run.assert_not_called()
 
-    def test_success_stores_commits_with_subject_line_only(self) -> None:
-        rows = [_gh_row('a1', 'OregonSDC/lib', 'Fix thing\n\nLong body', '2026-12-01T14:52:12-08:00')]
-        with patch('simpleworkreporter.github.subprocess.run', return_value=_gh_result(rows)) as run:
+    def test_pr_commits_by_viewer_stored_with_subject_line_only(self) -> None:
+        run = _fake_gh({'OregonSDC/lib': [
+            _node('a1', 'Fix thing\n\nLong body', '2026-12-01T22:52:12Z'),
+            _node('b2', 'Someone else', '2026-12-01T22:53:12Z', login='other'),
+        ]})
+        with patch('simpleworkreporter.github.subprocess.run', run):
             self.assertEqual(1, import_commits(self.settings))
-        cmd = run.call_args.args[0]
-        self.assertIn('--author=@me', cmd)
-        self.assertIn('--merge=false', cmd)
-        self.assertEqual('OregonSDC', cmd[cmd.index('--owner') + 1])
         [stored] = db.unsent_commits()
-        self.assertEqual('Fix thing', stored.subject)
-        self.assertEqual('OregonSDC/lib', stored.repo)
+        self.assertEqual(('a1', 'OregonSDC/lib', 'Fix thing'), (stored.sha, stored.repo, stored.subject))
+        query = _arg(run.call_args_list[0].args[0], 'q')
+        self.assertIn('author:@me', query)
+        self.assertIn('user:OregonSDC', query)
+
+    def test_branch_commits_stored_once_and_stale_repos_stop_paging(self) -> None:
+        recent = datetime.now(timezone.utc).isoformat()
+        merge = _node('m1', 'Merge pull request #2', recent)
+        run = _fake_gh(
+            None,
+            _repo_page([_repo('OregonSDC/lib', recent, [[merge], [merge, _node('c3', 'Branch work', recent)]])],
+                       next_cursor='page2'),
+            _repo_page([_repo('OregonSDC/old', '2020-01-01T00:00:00Z', [[_node('x', 'Old', recent)]])],
+                       next_cursor='page3'),
+        )
+        with patch('simpleworkreporter.github.subprocess.run', run):
+            self.assertEqual(2, import_commits(self.settings))
+        self.assertEqual({'m1', 'c3'}, {c.sha for c in db.unsent_commits()})
+        self.assertEqual(3, run.call_count)
+        cmds = [call.args[0] for call in run.call_args_list]
+        self.assertEqual('U1', _arg(cmds[1], 'author'))
+        self.assertEqual('page2', _arg(cmds[2], 'cursor'))
 
     def test_first_import_uses_initial_lookback(self) -> None:
-        with patch('simpleworkreporter.github.subprocess.run', return_value=_gh_result([])) as run:
+        run = _fake_gh()
+        with patch('simpleworkreporter.github.subprocess.run', run):
             import_commits(self.settings)
-        cmd = run.call_args.args[0]
         since = (date.today() - timedelta(days=7)).isoformat()
-        self.assertEqual(f'>={since}', cmd[cmd.index('--committer-date') + 1])
+        cmds = [call.args[0] for call in run.call_args_list]
+        self.assertIn(f'updated:>={since}', _arg(cmds[0], 'q'))
+        self.assertTrue(_arg(cmds[1], 'since').startswith(f'{since}T00:00:00'))
 
     def test_later_import_starts_from_latest_stored_minus_overlap(self) -> None:
         db.add_commits([_commit('a', 'OregonSDC/lib', 'x', _epoch(2026, 12, 5))])
-        with patch('simpleworkreporter.github.subprocess.run', return_value=_gh_result([])) as run:
+        run = _fake_gh()
+        with patch('simpleworkreporter.github.subprocess.run', run):
             import_commits(self.settings)
-        cmd = run.call_args.args[0]
-        self.assertEqual('>=2026-12-04', cmd[cmd.index('--committer-date') + 1])
+        self.assertIn('updated:>=2026-12-04', _arg(run.call_args_list[0].args[0], 'q'))
+
+    def test_unknown_owner_raises(self) -> None:
+        run = _fake_gh(None, {'repositoryOwner': None})
+        with patch('simpleworkreporter.github.subprocess.run', run):
+            with self.assertRaisesRegex(GitHubImportError, 'owner not found: OregonSDC'):
+                import_commits(self.settings)
 
     def test_gh_nonzero_exit_raises_with_first_stderr_line(self) -> None:
-        result = _gh_result([], returncode=4, stderr='To get started with GitHub CLI, please run: gh auth login\nmore')
+        result = _gh_result({}, returncode=4, stderr='To get started with GitHub CLI, please run: gh auth login\nmore')
         with patch('simpleworkreporter.github.subprocess.run', return_value=result):
             with self.assertRaisesRegex(GitHubImportError, 'gh auth login'):
                 import_commits(self.settings)
@@ -156,7 +220,7 @@ class ImportCommitsTests(TempHomeTestCase):
                 import_commits(self.settings)
 
     def test_malformed_output_raises(self) -> None:
-        bad = MagicMock(returncode=0, stdout='[{"sha": "x"}]', stderr='')
+        bad = MagicMock(returncode=0, stdout='{"data": {"viewer": {}}}', stderr='')
         with patch('simpleworkreporter.github.subprocess.run', return_value=bad):
             with self.assertRaisesRegex(GitHubImportError, 'unexpected gh output'):
                 import_commits(self.settings)
@@ -291,8 +355,8 @@ class WebCommitTests(WebTestCase):
         self.assertIn(b'Commit import failed', rv.data)
 
     def test_send_preview_imports_and_renders_commit_only_report(self) -> None:
-        rows = [_gh_row('a1', 'OregonSDC/lib', 'Fix thing', '2026-12-01T14:52:12-08:00')]
-        with patch.object(github.subprocess, 'run', return_value=_gh_result(rows)):
+        run = _fake_gh({'OregonSDC/lib': [_node('a1', 'Fix thing', '2026-12-01T22:52:12Z')]})
+        with patch.object(github.subprocess, 'run', run):
             rv = self.client.get('/send')
         self.assertEqual(200, rv.status_code)
         self.assertIn(b'Fix thing', rv.data)

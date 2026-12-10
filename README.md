@@ -98,7 +98,14 @@ owners = OregonSDC
 
 An empty list turns the import off.  The web service reads `worker.conf` only at startup, so restart it after you edit the file directly.
 
-The import runs `gh search commits --author=@me --merge=false` for the listed owners.  The `gh` CLI must be installed and logged in for the user that runs the web service and `./swr send`.  Cron jobs often use a short `PATH`.  Make sure that `PATH` includes `gh`.
+The import uses `gh api graphql` to collect commits you authored in the listed owners' repositories.  Commits on unmerged branches count as work, so the import does not wait for a merge.  It collects these commits:
+
+- Your commits on each branch of every repository pushed since the import start date.  The import checks the 100 most recently updated branches in each repository.
+- Every commit you authored in your pull requests updated since that date.  This includes work whose branch was deleted after merge.
+
+Merge commits and squash-merge commits you authored are included.  Each commit is dated by its committer date.
+
+The `gh` CLI must be installed and logged in for the user that runs the web service and `./swr send`.  Cron jobs often use a short `PATH`.  Make sure that `PATH` includes `gh`.
 
 Imports run at these times:
 
@@ -108,7 +115,7 @@ Imports run at these times:
 
 The first import fetches the last 7 days.  Later imports start one day before the newest stored commit.  Commits are stored by SHA, so the app never imports the same commit twice.  When a report sends, its commits are marked sent with its tasks.
 
-Commit search covers each repository's default branch only.  Work on an unmerged branch appears after it merges.
+A branch commit dated before the import start date is skipped.  For example, a commit made several days before you push it can be skipped.  If that commit is later in a pull request, the next import after the pull request updates picks it up.
 
 If an import fails, the report still sends without new commits.  `./swr send` writes one line to stderr, `gh commit import failed: <reason>`, and exits as normal.  The web app shows the failure as a message on the page.
 
