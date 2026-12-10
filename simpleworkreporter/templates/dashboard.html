@@ -32,9 +32,29 @@
         <span class="badge">{{ tasks|length }}</span>
       </div>
       {% if settings.github_owners %}
-        <form method="post" action="{{ url_for('import_github_commits') }}">
+        <form class="import-form" method="post" action="{{ url_for('import_github_commits') }}">
           <button class="button" type="submit">Import commits</button>
+          <div class="busy-spinner" aria-hidden="true"></div>
         </form>
+        <script>
+          (function () {
+            var form = document.querySelector('.import-form');
+            var btn = form.querySelector('button');
+            var label = btn.textContent;
+            form.addEventListener('submit', function (e) {
+              if (form.classList.contains('is-busy')) { e.preventDefault(); return; }
+              form.classList.add('is-busy');
+              btn.textContent = 'Retrieving...';
+              btn.setAttribute('aria-disabled', 'true');
+            });
+            window.addEventListener('pageshow', function (e) {
+              if (!e.persisted) return;
+              form.classList.remove('is-busy');
+              btn.textContent = label;
+              btn.removeAttribute('aria-disabled');
+            });
+          })();
+        </script>
       {% endif %}
     </div>
     {% if tasks %}
