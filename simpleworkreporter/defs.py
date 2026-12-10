@@ -161,8 +161,7 @@ SEND_LOCK_SEED_SQL = (
 SEND_LOCK_STALE_SECONDS = 300
 
 # Imported GitHub commits, keyed by SHA so re-imports are idempotent.
-# timestamp is the committer date (when the commit landed on the default
-# branch); repo is the full owner/name.
+# timestamp is the committer date; repo is the full owner/name.
 COMMIT_TABLE_SQL = '''
     CREATE TABLE IF NOT EXISTS commits (
         sha TEXT PRIMARY KEY,
@@ -183,14 +182,52 @@ DEFAULT_BACKDATED_TIME = (12, 0, 1)
 # =============================================================================
 
 GH_IMPORT_TIMEOUT = 60
-GH_SEARCH_LIMIT = 1000
 
 # First import (no stored commits) looks back this many days.
 GH_INITIAL_LOOKBACK_DAYS = 7
 
 # Later imports re-query from the newest stored commit minus this overlap
-# to absorb search-index lag and timezone edges; SHA dedup drops repeats.
-GH_SINCE_OVERLAP_DAYS = 1
+# to absorb push lag and timezone edges; SHA dedup drops repeats.
+GH_SINCE_OVERLAP_DAYS = 3
+
+# Every commit in the viewer's PRs updated since the import date, so work
+# on branches deleted after merge is still found. $q is built by the caller.
+GH_PR_COMMITS_QUERY = '''
+query($q: String!) {
+  viewer { id login }
+  search(type: ISSUE, query: $q, first: 100) {
+    nodes { ... on PullRequest {
+      repository { nameWithOwner }
+      commits(first: 100) { nodes { commit {
+        oid message committedDate author { user { login } }
+      } } }
+    } }
+  }
+}
+'''
+
+# One page of an owner's repos, most recently pushed first, with the
+# author's commits since the import date on each of the 100 newest branches.
+GH_BRANCH_COMMITS_QUERY = '''
+query($owner: String!, $author: ID!, $since: GitTimestamp!, $cursor: String) {
+  repositoryOwner(login: $owner) {
+    repositories(first: 20, after: $cursor, orderBy: {field: PUSHED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        nameWithOwner pushedAt
+        refs(refPrefix: "refs/heads/", first: 100,
+             orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+          nodes { target { ... on Commit {
+            history(first: 100, since: $since, author: {id: $author}) {
+              nodes { oid message committedDate }
+            }
+          } } }
+        }
+      }
+    }
+  }
+}
+'''
 
 
 # =============================================================================
