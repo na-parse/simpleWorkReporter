@@ -194,7 +194,7 @@ class ImportCommitsTests(TempHomeTestCase):
         run = _fake_gh()
         with patch('simpleworkreporter.github.subprocess.run', run):
             import_commits(self.settings)
-        self.assertIn('updated:>=2026-12-04', _arg(run.call_args_list[0].args[0], 'q'))
+        self.assertIn('updated:>=2026-12-02', _arg(run.call_args_list[0].args[0], 'q'))
 
     def test_unknown_owner_raises(self) -> None:
         run = _fake_gh(None, {'repositoryOwner': None})

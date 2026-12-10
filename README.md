@@ -113,7 +113,7 @@ Imports run at these times:
 - When you open the **Send Report** preview.
 - When `./swr send` runs.
 
-The first import fetches the last 7 days.  Later imports start one day before the newest stored commit.  Commits are stored by SHA, so the app never imports the same commit twice.  When a report sends, its commits are marked sent with its tasks.
+The first import fetches the last 7 days.  Later imports start three days before the newest stored commit.  Commits are stored by SHA, so the app never imports the same commit twice.  When a report sends, its commits are marked sent with its tasks.
 
 A branch commit dated before the import start date is skipped.  For example, a commit made several days before you push it can be skipped.  If that commit is later in a pull request, the next import after the pull request updates picks it up.
 

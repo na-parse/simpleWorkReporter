@@ -188,7 +188,7 @@ GH_INITIAL_LOOKBACK_DAYS = 7
 
 # Later imports re-query from the newest stored commit minus this overlap
 # to absorb push lag and timezone edges; SHA dedup drops repeats.
-GH_SINCE_OVERLAP_DAYS = 1
+GH_SINCE_OVERLAP_DAYS = 3
 
 # Every commit in the viewer's PRs updated since the import date, so work
 # on branches deleted after merge is still found. $q is built by the caller.
