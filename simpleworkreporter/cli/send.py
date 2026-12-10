@@ -6,6 +6,8 @@ import argparse
 import logging
 import sys
 
+from .. import db
+from ..github import GitHubImportError, import_commits
 from ..logging_config import configure_logging
 from ..mail import MailSendError, ReportFlagError, send_pending_report
 from ..settings import WorkerSettings
@@ -36,8 +38,23 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     if args.force:
         logger.warning('swr send --force: bypassing send_lock freshness check')
+    settings = WorkerSettings()
     try:
-        count = send_pending_report(WorkerSettings(), force=args.force)
+        # Applies schema additions (e.g. commits table) when cron runs
+        # before the web service has been restarted on new code.
+        db.initialize_database()
+    except db.DatabaseError as exc:
+        logger.error('database validation failed error=%s', exc)
+        print(f'Database error: {exc}', file=sys.stderr)
+        return 1
+    try:
+        import_commits(settings)
+    except GitHubImportError as exc:
+        # Report still sends; the failure is surfaced but not fatal.
+        logger.warning('gh commit import failed error=%s', exc)
+        print(f'gh commit import failed: {exc}', file=sys.stderr)
+    try:
+        count = send_pending_report(settings, force=args.force)
     except MailSendError as exc:
         logger.error('headless report send failed error=%s', exc)
         print(str(exc), file=sys.stderr)

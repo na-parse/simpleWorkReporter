@@ -9,7 +9,12 @@ from typing import Any
 from .. import paths
 from ..defs import APP_NAME, DEFAULT_SERVICE_PORT
 from ..certs import is_ssl_configured
-from ..settings import SmtpSecurity, WorkerSettings, build_credentials
+from ..settings import (
+    SmtpSecurity,
+    WorkerSettings,
+    build_credentials,
+    parse_github_owners,
+)
 from .ui import TerminalUI
 
 
@@ -105,10 +110,11 @@ def _update_menu(
                 ('3', 'Service port'),
                 ('4', 'Use HTTPS'),
                 ('5', 'Access passphrase'),
-                ('6', 'Review and save'),
+                ('6', 'GitHub commit import'),
+                ('7', 'Review and save'),
                 ('q', 'Quit without saving'),
             ],
-            '6',
+            '7',
         )
         if action == '1':
             _configure_identity(ui, settings, pending, required=True)
@@ -121,6 +127,8 @@ def _update_menu(
         elif action == '5':
             _configure_access_passphrase(ui, settings, pending, default_set=False)
         elif action == '6':
+            _configure_github(ui, settings, pending)
+        elif action == '7':
             return
         elif action == 'q':
             raise SystemExit('Setup cancelled.')
@@ -279,6 +287,17 @@ def _configure_access_passphrase(
     pending['access_passphrase'] = first
 
 
+def _configure_github(
+    ui: TerminalUI, settings: WorkerSettings, pending: dict[str, Any]
+) -> None:
+    ui.section('GitHub Commit Import')
+    ui.note('List GitHub organizations or users whose repos are searched for your commits.')
+    ui.note('Requires the gh CLI, logged in as the service user. Enter - to turn import off.')
+    current = ', '.join(pending.get('github_owners', settings.github_owners))
+    value = ui.input('Owners', current, validator=_validate_github_owners)
+    pending['github_owners'] = [] if value == '-' else parse_github_owners(value)
+
+
 # =============================================================================
 # Summary rendering
 # =============================================================================
@@ -314,6 +333,9 @@ def _show_summary(
         ('Use HTTPS', 'yes' if use_https else 'no'),
         ('Certificate state', _cert_status()),
         ('Access', access_status),
+        ('GitHub owners', ', '.join(
+            pending.get('github_owners', settings.github_owners)
+        ) or '(import off)'),
         ('Config path', str(settings.config_path)),
     ]
     ui.table(rows)
@@ -397,6 +419,12 @@ def _validate_email_like(value: str) -> str:
     value = value.strip()
     if '@' not in value or value.startswith('@') or value.endswith('@'):
         raise ValueError('Enter an email address.')
+    return value
+
+
+def _validate_github_owners(value: str) -> str:
+    if value != '-':
+        parse_github_owners(value)
     return value
 
 

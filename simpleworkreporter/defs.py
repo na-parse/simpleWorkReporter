@@ -32,6 +32,11 @@ DEMO_FIXTURE_PATH = (
     Path(__file__).resolve().parents[1] / 'fixtures' / 'demo_tasks.json'
 )
 
+# Throwaway instance built by `./swr dev init`; gitignored.
+DEV_HOME_PATH = Path(__file__).resolve().parents[1] / '.swr-dev'
+DEV_SERVICE_PORT = 5050
+DEV_SUBJECT_PREFIX = '[DEV] '
+
 
 # =============================================================================
 # Web Service Defaults
@@ -155,9 +160,37 @@ SEND_LOCK_SEED_SQL = (
 )
 SEND_LOCK_STALE_SECONDS = 300
 
+# Imported GitHub commits, keyed by SHA so re-imports are idempotent.
+# timestamp is the committer date (when the commit landed on the default
+# branch); repo is the full owner/name.
+COMMIT_TABLE_SQL = '''
+    CREATE TABLE IF NOT EXISTS commits (
+        sha TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        timestamp INTEGER NOT NULL,
+        sent INTEGER
+    )
+'''
+
 # Time-of-day applied to back-dated entries so same-date entries collapse to
 # a single sortable instant.
 DEFAULT_BACKDATED_TIME = (12, 0, 1)
+
+
+# =============================================================================
+# GitHub Commit Import
+# =============================================================================
+
+GH_IMPORT_TIMEOUT = 60
+GH_SEARCH_LIMIT = 1000
+
+# First import (no stored commits) looks back this many days.
+GH_INITIAL_LOOKBACK_DAYS = 7
+
+# Later imports re-query from the newest stored commit minus this overlap
+# to absorb search-index lag and timezone edges; SHA dedup drops repeats.
+GH_SINCE_OVERLAP_DAYS = 1
 
 
 # =============================================================================

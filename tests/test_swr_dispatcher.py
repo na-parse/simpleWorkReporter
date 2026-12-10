@@ -48,7 +48,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_all_expected_verbs_present(self) -> None:
         self.assertEqual(
-            {'start', 'setup', 'config', 'db', 'cert', 'send'},
+            {'start', 'setup', 'config', 'db', 'cert', 'send', 'dev'},
             set(swr_dispatcher.VERBS),
         )
 

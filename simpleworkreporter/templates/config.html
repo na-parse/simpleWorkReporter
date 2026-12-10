@@ -166,6 +166,25 @@
       </label>
     </fieldset>
 
+    <fieldset>
+      <legend>GitHub</legend>
+      <label>
+        <span>Commit import owners</span>
+        <textarea
+          name="github_owners"
+          class="{{ invalid_class('github_owners') }}"
+          rows="3"
+          autocomplete="off"
+        >{{ form_value('github_owners', settings.github_owners|join('\n')) }}</textarea>
+        {{ field_error('github_owners') }}
+        <small class="form-note">
+          GitHub organizations or users whose repos are searched for your
+          commits, one per line. Requires the <code>gh</code> CLI.
+          Leave blank to turn commit import off.
+        </small>
+      </label>
+    </fieldset>
+
     <div class="actions full-row">
       <button class="primary" type="submit">Save Config</button>
       <a class="button" href="{{ url_for('dashboard') }}">Back</a>

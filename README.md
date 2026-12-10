@@ -40,6 +40,7 @@ All functionality is exposed through a single dispatcher script, `./swr`:
   db               Database maintenance (init, demo, convert-swr1-db)
   cert             Self-signed HTTPS certificate maintenance
   send             Send the pending report (cron-friendly)
+  dev              Build a throwaway development instance
 ```
 
 Run `./swr <verb> -h` for verb-specific help.
@@ -80,6 +81,37 @@ Authenticated plain SMTP and unauthenticated TLS SMTP are intentionally not supp
 
 SMTP credentials are stored obfuscated (not encrypted) in `worker.conf`, keyed to the OS user and the master seed at `~/.credparser/swr.master.seed`, which is created on first save.  If the seed is lost or replaced, the stored credentials cannot be decoded and the SMTP password must be re-entered.  Installs that saved credentials before the seed moved from `~/.credparser/master.seed` must re-enter the SMTP password once.
 
+## GitHub Commits
+
+The report can include your GitHub commits.  Each repository with unsent commits appears as one read-only report entry.  The entry title is the repository's GitHub URL, the date is the newest commit date, and the description lists one `(short SHA) subject` line for each commit.  In the HTML email, the `↗` after the title links to the repository, and each short SHA links to its commit.  These entries sort by date among your tasks.
+
+To turn the import on, list the allowed GitHub organizations or users.  Set the list in one of these places:
+
+- The **GitHub** section of the web **Config** page.
+- **GitHub commit import** in the `./swr setup` edit menu.  Enter `-` to clear the list.
+- The `[github]` section of `worker.conf`.  Separate names with commas or spaces.
+
+```ini
+[github]
+owners = OregonSDC
+```
+
+An empty list turns the import off.  The web service reads `worker.conf` only at startup, so restart it after you edit the file directly.
+
+The import runs `gh search commits --author=@me --merge=false` for the listed owners.  The `gh` CLI must be installed and logged in for the user that runs the web service and `./swr send`.  Cron jobs often use a short `PATH`.  Make sure that `PATH` includes `gh`.
+
+Imports run at these times:
+
+- When you click **Import commits** on the dashboard.
+- When you open the **Send Report** preview.
+- When `./swr send` runs.
+
+The first import fetches the last 7 days.  Later imports start one day before the newest stored commit.  Commits are stored by SHA, so the app never imports the same commit twice.  When a report sends, its commits are marked sent with its tasks.
+
+Commit search covers each repository's default branch only.  Work on an unmerged branch appears after it merges.
+
+If an import fails, the report still sends without new commits.  `./swr send` writes one line to stderr, `gh commit import failed: <reason>`, and exits as normal.  The web app shows the failure as a message on the page.
+
 ## Tools
 
 All of the maintenance verbs live behind `./swr`.  These are for developers, operators, and one-off maintenance -- they aren't part of normal day-to-day use.
@@ -91,7 +123,27 @@ All of the maintenance verbs live behind `./swr`.  These are for developers, ope
 | `./swr send` | Send the pending report headlessly (for cron). |
 | `./swr cert` | Manage the self-signed HTTPS certificate. |
 | `./swr db` | Initialize, seed, or migrate the SQLite database. |
+| `./swr dev` | Build a throwaway development instance. |
 
 `./swr db demo` will load varied fixture entries for visual testing.  Add `--clear` to wipe existing tasks first, and `-y` for non-interactive use.  Don't point it at a real working database.
 
 `./swr db convert-swr1-db <path>` imports a legacy simpleWorkReporter v1 `tasks.db` into the v2 database layout.  This is a one-shot migration utility; it refuses to write if the destination already contains tasks unless `--force` is given.
+
+### Development instance
+
+`./swr dev init` builds a separate instance in `.swr-dev/` in the checkout.  Git ignores that directory.  To start from your live settings and tasks, pass the live data directory:
+
+```bash
+./swr dev init --from ~/.simpleWorkReporter
+```
+
+The command copies `worker.conf` and `tasks.db` from that directory and never writes to it.  It then changes the dev copy as follows:
+
+- The manager email is set to the worker email, so reports go only to you.
+- The service uses HTTP on port 5050.  Use `--port` to pick another port.
+- The access passphrase is cleared.
+- The report subject starts with `[DEV]`.
+
+Without `--from`, the command creates an empty config.  Run `./swr setup` against it before you start the service.  Use `--force` to delete and rebuild an existing dev instance.
+
+The command prints the commands to use next.  Each one starts with `SWR_HOME=<checkout>/.swr-dev`.  A command without that prefix uses your live instance.  The dev instance has no passphrase, so start it with `--bind 127.0.0.1` to keep it off the network.

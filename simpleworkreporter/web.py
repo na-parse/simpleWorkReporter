@@ -21,7 +21,14 @@ from flask import (
 from . import db
 from .defs import APP_NAME, AVAILABLE_THEMES, DEFAULT_THEME
 from .formatting import description_html
-from .mail import MailSendError, ReportFlagError, render_report_html, send_pending_report
+from .github import GitHubImportError, import_commits
+from .mail import (
+    MailSendError,
+    ReportFlagError,
+    pending_entries,
+    render_report_html,
+    send_pending_report,
+)
 from .settings import WorkerSettings
 
 F = TypeVar('F', bound=Callable)
@@ -54,7 +61,7 @@ def create_app(settings: WorkerSettings | None = None) -> Flask:
         # Skip the lookups (and a DB hit) on login and other public routes.
         if _is_authenticated():
             globals_['settings'] = current_settings()
-            globals_['unsent_count'] = db.count_unsent()
+            globals_['unsent_count'] = db.count_unsent() + db.count_unsent_commit_repos()
         return globals_
 
     @app.get('/login')
@@ -103,13 +110,25 @@ def create_app(settings: WorkerSettings | None = None) -> Flask:
                 )
                 flash('Work entry added.', 'success')
                 return redirect(url_for('dashboard'))
-        pending_tasks = db.unsent_tasks()
+        pending = pending_entries()
         logger.info(
             'dashboard loaded pending_count=%s remote_addr=%s',
-            len(pending_tasks),
+            len(pending),
             request.remote_addr,
         )
-        return render_template('dashboard.html', tasks=pending_tasks)
+        return render_template('dashboard.html', tasks=pending)
+
+    @app.post('/commits/import')
+    @login_required
+    def import_github_commits():
+        try:
+            count = import_commits(current_settings())
+        except GitHubImportError as exc:
+            logger.warning('web gh commit import failed error=%s', exc)
+            flash(f'Commit import failed: {exc}', 'error')
+        else:
+            flash(f'Imported {count} new commits.', 'success')
+        return redirect(url_for('dashboard'))
 
     @app.get('/tasks')
     @login_required
@@ -164,12 +183,19 @@ def create_app(settings: WorkerSettings | None = None) -> Flask:
     @app.route('/send', methods=['GET', 'POST'])
     @login_required
     def send_report():
-        tasks = db.unsent_tasks()
+        settings = current_settings()
+        if request.method == 'GET':
+            # Import on preview so the confirmed send matches what was shown.
+            try:
+                import_commits(settings)
+            except GitHubImportError as exc:
+                logger.warning('send preview gh commit import failed error=%s', exc)
+                flash(f'Commit import failed; report will omit new commits: {exc}', 'warning')
+        tasks = pending_entries()
         if not tasks:
-            logger.info('report send page requested with no pending tasks')
+            logger.info('report send page requested with no pending entries')
             flash('There are no unsent entries to report.', 'warning')
             return redirect(url_for('dashboard'))
-        settings = current_settings()
         if request.method == 'POST':
             try:
                 logger.info('web report send requested count=%s', len(tasks))

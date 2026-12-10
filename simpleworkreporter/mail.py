@@ -22,9 +22,12 @@ from .defs import (
     SUBJECT_TOKEN_WORKER,
 )
 from .formatting import description_html
+from .github import CommitGroup, commit_groups
 
 
 logger = logging.getLogger(__name__)
+
+ReportEntry = db.Task | CommitGroup
 
 
 class MailSendError(RuntimeError):
@@ -50,7 +53,19 @@ class ReportFlagError(RuntimeError):
         )
 
 
-def render_report_html(settings: WorkerSettings, tasks: list[db.Task]) -> str:
+def report_entries(
+    tasks: list[db.Task], commits: list[db.Commit]
+) -> list[ReportEntry]:
+    '''Interleave tasks and per-repo commit groups by date, oldest first.'''
+    return sorted([*tasks, *commit_groups(commits)], key=lambda e: e.timestamp)
+
+
+def pending_entries() -> list[ReportEntry]:
+    '''Return all unsent report entries.'''
+    return report_entries(db.unsent_tasks(), db.unsent_commits())
+
+
+def render_report_html(settings: WorkerSettings, tasks: list[ReportEntry]) -> str:
     '''Render the report HTML used by preview and email delivery.'''
     env = Environment(
         loader=FileSystemLoader(Path(__file__).resolve().parent / 'templates'),
@@ -68,7 +83,7 @@ def render_report_html(settings: WorkerSettings, tasks: list[db.Task]) -> str:
 
 
 def render_subject(
-    template: str, settings: WorkerSettings, tasks: list[db.Task]
+    template: str, settings: WorkerSettings, tasks: list[ReportEntry]
 ) -> str:
     '''Substitute %w%, %m%, %d% tokens in a subject template.
 
@@ -84,7 +99,7 @@ def render_subject(
     )
 
 
-def build_message(settings: WorkerSettings, tasks: list[db.Task]) -> EmailMessage:
+def build_message(settings: WorkerSettings, tasks: list[ReportEntry]) -> EmailMessage:
     '''Build an email message for the pending report.'''
     message = EmailMessage()
     message['Subject'] = render_subject(settings.report_subject, settings, tasks)
@@ -118,17 +133,21 @@ def send_pending_report(
 
 def _send_locked(settings: WorkerSettings) -> int:
     tasks = db.unsent_tasks()
-    if not tasks:
-        logger.info('report send skipped; no unsent tasks')
+    commits = db.unsent_commits()
+    if not tasks and not commits:
+        logger.info('report send skipped; no unsent tasks or commits')
         return 0
-    message = build_message(settings, tasks)
+    entries = report_entries(tasks, commits)
+    message = build_message(settings, entries)
     recipients = [
         settings.manager_email,
         settings.worker_email,
     ]
     logger.info(
-        'report send starting count=%s smtp_host=%s smtp_port=%s smtp_security=%s auth=%s',
+        'report send starting entries=%s tasks=%s commits=%s smtp_host=%s smtp_port=%s smtp_security=%s auth=%s',
+        len(entries),
         len(tasks),
+        len(commits),
         settings.smtp.host,
         settings.smtp.effective_port,
         settings.smtp.security_mode,
@@ -152,23 +171,24 @@ def _send_locked(settings: WorkerSettings) -> int:
         logger.error('report send failed error=%s', exc)
         raise MailSendError(f'Unable to send report: {exc}') from exc
     task_ids = [task.id for task in tasks]
+    commit_shas = [commit.sha for commit in commits]
     try:
-        db.mark_sent(task_ids)
+        db.mark_sent(task_ids, commit_shas=commit_shas)
     except (sqlite3.Error, OSError) as exc:
         # Email already delivered; the DB flag update is what failed. Log
         # loudly so the operator has a record even if the HTTP response is
         # lost, then surface as a distinct error so callers don't treat this
         # as a delivery failure (which would tempt them to retry).
         logger.error(
-            'report DELIVERED but flagging failed count=%s task_ids=%s error=%s',
-            len(task_ids), task_ids, exc,
+            'report DELIVERED but flagging failed entries=%s task_ids=%s commit_count=%s error=%s',
+            len(entries), task_ids, len(commit_shas), exc,
         )
-        raise ReportFlagError(len(task_ids), task_ids, exc) from exc
-    logger.info('report send completed count=%s', len(tasks))
-    return len(tasks)
+        raise ReportFlagError(len(entries), task_ids, exc) from exc
+    logger.info('report send completed entries=%s', len(entries))
+    return len(entries)
 
 
-def _plain_text_report(settings: WorkerSettings, tasks: list[db.Task]) -> str:
+def _plain_text_report(settings: WorkerSettings, tasks: list[ReportEntry]) -> str:
     lines = [
         f'{APP_NAME} Sender Summary',
         f'Worker: {settings.worker_name} <{settings.worker_email}>',
